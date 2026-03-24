@@ -1,52 +1,79 @@
+import 'dart:async';
 import 'dart:convert';
+
 import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:web_socket_channel/status.dart' as status;
 
 class WebSocketService {
   final String userId;
+  final String baseUrl;
   WebSocketChannel? _channel;
+  StreamSubscription<dynamic>? _subscription;
+
+  /// Incrementado a cada `connect()` para ignorar `onDone`/`onError` de conexões substituídas.
+  int _connectGeneration = 0;
 
   bool connected = false;
   final _pending = <String>[];
 
   void Function(String message)? onMessage;
 
-  WebSocketService(this.userId);
+  WebSocketService(this.userId, {this.baseUrl = "ws://127.0.0.1:9090"});
 
   void connect() {
-    final url = "ws://127.0.0.1:9090/ws/chat?userId=$userId";
-    print("🔌 Conectando ao BFF: $url");
+    final int epoch = ++_connectGeneration;
+
+    _subscription?.cancel();
+    _subscription = null;
+
+    try {
+      _channel?.sink.close();
+    } catch (_) {}
+    _channel = null;
+    connected = false;
+
+    final url = "$baseUrl/ws?userId=$userId";
+    print("🔌 Conectando WebSocket: $url");
 
     try {
       _channel = WebSocketChannel.connect(Uri.parse(url));
 
-      connected = true;
+      _subscription = _channel!.stream.listen(
+        (event) {
+          if (epoch != _connectGeneration) return;
 
-      _channel!.stream.listen(
-            (event) {
-          print("📥 Mensagem recebida → $event");
-          if (onMessage != null) {
-            onMessage!(event);
+          final String text;
+          if (event is String) {
+            text = event;
+          } else if (event is List<int>) {
+            text = utf8.decode(event);
+          } else {
+            text = event.toString();
           }
+
+          print("📥 Mensagem recebida → $text");
+          onMessage?.call(text);
         },
         onDone: () {
+          if (epoch != _connectGeneration) return;
           print("⚠️ Conexão fechada");
           connected = false;
-          _retry();
+          _scheduleRetry();
         },
-        onError: (err) {
+        onError: (Object err, StackTrace st) {
+          if (epoch != _connectGeneration) return;
           print("❌ Erro websocket: $err");
           connected = false;
-          _retry();
+          _scheduleRetry();
         },
       );
 
-      // envia mensagens pendentes
+      connected = true;
       _flushPending();
-
     } catch (e) {
+      if (epoch != _connectGeneration) return;
       print("❌ Falha ao conectar: $e");
-      _retry();
+      connected = false;
+      _scheduleRetry();
     }
   }
 
@@ -60,27 +87,47 @@ class WebSocketService {
     }
 
     print("➡️ Enviando: $payload");
-    _channel!.sink.add(payload);
+    try {
+      _channel!.sink.add(payload);
+    } catch (e) {
+      print("❌ Falha ao enviar: $e");
+      _pending.add(payload);
+      connected = false;
+      _scheduleRetry();
+    }
   }
 
   void _flushPending() {
-    if (!connected) return;
+    if (!connected || _channel == null) return;
 
     while (_pending.isNotEmpty) {
       final msg = _pending.removeAt(0);
       print("📤 Enviando pendente: $msg");
-      _channel!.sink.add(msg);
+      try {
+        _channel!.sink.add(msg);
+      } catch (e) {
+        print("❌ Pendente falhou: $e");
+        _pending.insert(0, msg);
+        break;
+      }
     }
   }
 
-  void _retry() {
-    Future.delayed(Duration(seconds: 2), () {
+  void _scheduleRetry() {
+    Future.delayed(const Duration(seconds: 2), () {
       print("♻️ Tentando reconectar...");
       connect();
     });
   }
 
   void dispose() {
-    _channel?.sink.close();
+    _connectGeneration++;
+    _subscription?.cancel();
+    _subscription = null;
+    try {
+      _channel?.sink.close();
+    } catch (_) {}
+    _channel = null;
+    connected = false;
   }
 }
