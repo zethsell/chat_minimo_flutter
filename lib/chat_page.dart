@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:chat_minimo_flutter/chat_history_api.dart';
+import 'package:chat_minimo_flutter/chat_list_notifier.dart';
+import 'package:chat_minimo_flutter/chat_session_cache.dart';
 import 'package:chat_minimo_flutter/web_socket_service.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -11,10 +13,19 @@ class ChatPage extends StatefulWidget {
 
   final String? apiBaseUrl;
 
-  /// Se null, usa `ws://127.0.0.1:9090` (no Android use `adb reverse` ou passe URL explícita).
+  /// Se null, usa `ws://127.0.0.1:9091` (proxyapp local; `adb reverse` se precisar).
   final String? webSocketBaseUrl;
 
   final List<String> codigosObjeto;
+
+  /// Quando vindo da lista: mesmo socket global; não dar [dispose] nele.
+  final WebSocketService? sharedSocket;
+
+  /// Lista por trás da rota — zera unread local enquanto esta conversa está em foco.
+  final ChatListNotifier? listNotifier;
+
+  /// Obrigatório no fluxo **cidadão**: o cliente não cria sessão; só entra em chat já existente (carteiro inicia).
+  final String? initialChatId;
 
   ChatPage({
     required this.userId,
@@ -22,6 +33,9 @@ class ChatPage extends StatefulWidget {
     this.apiBaseUrl,
     this.webSocketBaseUrl,
     this.codigosObjeto = const [],
+    this.sharedSocket,
+    this.listNotifier,
+    this.initialChatId,
   });
 
   @override
@@ -44,15 +58,29 @@ class _ChatPageState extends State<ChatPage> {
   void initState() {
     super.initState();
 
-    socket = WebSocketService(
-      widget.userId,
-      baseUrl: widget.webSocketBaseUrl ?? 'ws://127.0.0.1:9090',
-    );
+    if (widget.sharedSocket != null) {
+      socket = widget.sharedSocket!;
+    } else {
+      socket = WebSocketService(
+        widget.userId,
+        baseUrl: widget.webSocketBaseUrl ?? 'ws://127.0.0.1:9091',
+      );
+      socket.connect();
+    }
 
     socket.onMessage = _onSocketMessage;
 
-    socket.connect();
-    _bootstrapSession();
+    final initial = widget.initialChatId;
+    if (initial != null && initial.isNotEmpty) {
+      widget.listNotifier?.setActiveChatId(initial);
+      _loadSessionForChatId(initial);
+    } else {
+      setState(() {
+        _sessionError =
+            'No fluxo de produção o cidadão não inicia o chat. Abra uma conversa pela lista — o atendimento começa no app do carteiro (LOEC → objeto → idCorreios → primeira mensagem).';
+        _sessionLoading = false;
+      });
+    }
   }
 
   void _onSocketMessage(String msg) {
@@ -70,22 +98,27 @@ class _ChatPageState extends State<ChatPage> {
         return;
       }
 
+      if (map['chatId'] == null && _chatId != null) {
+        map['chatId'] = _chatId;
+      }
+      if (map['msgId'] == null && map['id'] != null) {
+        map['msgId'] = map['id'].toString();
+      }
+
+      final incomingChatId = map['chatId']?.toString();
+      if (incomingChatId != null &&
+          incomingChatId.isNotEmpty &&
+          _chatId != null &&
+          incomingChatId != _chatId) {
+        return;
+      }
+
       if (!mounted) return;
       setState(() {
         messages.add(map);
       });
 
-      final sender = map['sender']?.toString();
-      final msgId = map['msgId']?.toString();
-      final chatId = map['chatId']?.toString();
-      if (sender != null &&
-          sender != widget.userId &&
-          msgId != null &&
-          chatId != null &&
-          !_visualizadaEnviada.contains(msgId)) {
-        _visualizadaEnviada.add(msgId);
-        _sendVisualizada(msgId: msgId, chatId: chatId, targetUserId: sender);
-      }
+      _maybeSendVisualizadaForIncoming(map);
 
       _scrollToBottom();
     } catch (e, st) {
@@ -99,18 +132,23 @@ class _ChatPageState extends State<ChatPage> {
     final msgId = data['msgId']?.toString();
     if (chatId == null || msgId == null) return;
 
-    final ds = data['deliveryStatus']?.toString().toUpperCase();
+    final ds = data['deliveryStatus']?.toString().trim().toUpperCase() ?? '';
     final flagR = data['recebida'] == true;
     final flagV = data['visualizada'] == true;
-    if ((ds == null || ds.isEmpty) && !flagR && !flagV) return;
+    if (ds.isEmpty && !flagR && !flagV) return;
 
     setState(() {
       for (var i = 0; i < messages.length; i++) {
         final m = messages[i];
-        if (m['msgId']?.toString() != msgId ||
-            m['chatId']?.toString() != chatId) {
-          continue;
-        }
+        final mid = m['msgId']?.toString();
+        final midAlt = m['id']?.toString();
+        if (mid != msgId && midAlt != msgId) continue;
+
+        final rowChat = m['chatId']?.toString();
+        final inThisChat = (rowChat != null && rowChat.isNotEmpty)
+            ? rowChat == chatId
+            : (_chatId == chatId);
+        if (!inThisChat) continue;
         final next = Map<String, dynamic>.from(m);
         if (ds == 'RECEBIDA') {
           next['recebida'] = true;
@@ -129,6 +167,31 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
+  void _maybeSendVisualizadaForIncoming(Map<String, dynamic> map) {
+    final sender = map['sender']?.toString();
+    if (sender == null ||
+        sender.isEmpty ||
+        sender == widget.userId) {
+      return;
+    }
+    if (map['visualizada'] == true) return;
+    final msgId =
+        map['msgId']?.toString() ?? map['id']?.toString();
+    final chatId = map['chatId']?.toString() ?? _chatId;
+    if (msgId == null ||
+        msgId.isEmpty ||
+        chatId == null ||
+        chatId.isEmpty) {
+      debugPrint(
+        'VISUALIZADA não enviada (falta msgId/chatId): msgId=$msgId chatId=$chatId',
+      );
+      return;
+    }
+    if (_visualizadaEnviada.contains(msgId)) return;
+    _visualizadaEnviada.add(msgId);
+    _sendVisualizada(msgId: msgId, chatId: chatId, targetUserId: sender);
+  }
+
   void _sendVisualizada({
     required String msgId,
     required String chatId,
@@ -138,6 +201,8 @@ class _ChatPageState extends State<ChatPage> {
       'type': 'messageStatus',
       'chatId': chatId,
       'msgId': msgId,
+      'sender': widget.userId,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
       'deliveryStatus': 'VISUALIZADA',
       'targetUserId': targetUserId,
       'receiver': targetUserId,
@@ -146,12 +211,26 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
-  Future<void> _bootstrapSession() async {
+  Future<void> _markAllReadFireAndForget() async {
+    final id = _chatId;
     final base = widget.apiBaseUrl;
-    if (base == null || base.isEmpty || widget.codigosObjeto.isEmpty) {
+    if (id == null || base == null || base.isEmpty) return;
+    try {
+      await ChatHistoryApi(apiBaseUrl: base).markAllRead(
+        chatId: id,
+        userId: widget.userId,
+      );
+    } catch (e, st) {
+      debugPrint('markAllRead: $e\n$st');
+    }
+  }
+
+  Future<void> _loadSessionForChatId(String chatId) async {
+    final base = widget.apiBaseUrl;
+    if (base == null || base.isEmpty) {
       setState(() {
         _sessionError =
-            'Defina apiBaseUrl e codigosObjeto para criar/resolver a sessão antes de enviar.';
+            'Defina apiBaseUrl para carregar o histórico deste chat.';
       });
       return;
     }
@@ -161,29 +240,37 @@ class _ChatPageState extends State<ChatPage> {
     });
     try {
       final api = ChatHistoryApi(apiBaseUrl: base);
-      final id = await api.ensureOpenChatId(
+      final cacheKey = ChatSessionCache.key(
         idCorreios: widget.userId,
         codigosObjeto: widget.codigosObjeto,
         carteiroId: widget.receiverId,
       );
+      ChatSessionCache.rememberChatId(cacheKey, chatId);
       if (!mounted) return;
-      setState(() => _chatId = id);
-      final msgs = await api.fetchMensagens(id);
+      setState(() => _chatId = chatId);
+      widget.listNotifier?.setActiveChatId(chatId);
+      final msgs = await api.fetchMensagens(chatId);
       if (!mounted) return;
+      if (!mounted) return;
+      final loaded = msgs.map((m) {
+        final row = Map<String, dynamic>.from(m);
+        row['recebida'] = row['recebida'] == true;
+        row['visualizada'] = row['visualizada'] == true;
+        if (row['msgId'] == null && row['id'] != null) {
+          row['msgId'] = row['id'].toString();
+        }
+        return row;
+      }).toList();
       setState(() {
-        messages = msgs.map((m) {
-          final row = Map<String, dynamic>.from(m);
-          row['recebida'] = row['recebida'] == true;
-          row['visualizada'] = row['visualizada'] == true;
-          if (row['msgId'] == null && row['id'] != null) {
-            row['msgId'] = row['id'].toString();
-          }
-          return row;
-        }).toList();
+        messages = loaded;
       });
+      for (final row in loaded) {
+        _maybeSendVisualizadaForIncoming(row);
+      }
       _scrollToBottom();
+      await _markAllReadFireAndForget();
     } catch (e, st) {
-      debugPrint('Falha ao abrir sessão / histórico: $e\n$st');
+      debugPrint('Falha ao carregar chat $chatId: $e\n$st');
       if (mounted) {
         setState(() => _sessionError = e.toString());
       }
@@ -262,7 +349,11 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
-    socket.dispose();
+    widget.listNotifier?.setActiveChatId(null);
+    socket.onMessage = null;
+    if (widget.sharedSocket == null) {
+      socket.dispose();
+    }
     super.dispose();
   }
 
@@ -277,6 +368,12 @@ class _ChatPageState extends State<ChatPage> {
       child: Scaffold(
         resizeToAvoidBottomInset: true,
         appBar: AppBar(
+          leading: Navigator.canPop(context)
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                )
+              : null,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,

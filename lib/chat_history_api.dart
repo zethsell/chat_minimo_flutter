@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+/// Cliente HTTP do app **cidadão**: fala só com o **proxyapp** (`/chat/...` → message-server-api).
 class ChatHistoryApi {
   ChatHistoryApi({
     required this.apiBaseUrl,
@@ -18,6 +19,7 @@ class ChatHistoryApi {
     return Uri.parse('$base$path');
   }
 
+  /// Lista chats — corpo só **idCorreios** + **codigosObjeto** (paridade Kotlin/BFF/proxyapp).
   Future<List<Map<String, dynamic>>> fetchHistoricoChats({
     required String idCorreios,
     required List<String> codigosObjeto,
@@ -25,7 +27,7 @@ class ChatHistoryApi {
     final client = httpClient ?? http.Client();
     try {
       final res = await client.post(
-        _u('/chats/historico'),
+        _u('/chat/historico'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'idCorreios': idCorreios,
@@ -36,11 +38,53 @@ class ChatHistoryApi {
         throw Exception(
             'historico HTTP ${res.statusCode}: ${res.body}');
       }
-      final decoded = jsonDecode(res.body);
-      if (decoded is! List) {
-        return [];
+      return _parseHistoricoResponse(res.body);
+    } finally {
+      if (httpClient == null) {
+        client.close();
       }
-      return decoded.cast<Map<String, dynamic>>();
+    }
+  }
+
+  /// Resposta em lista JSON ou envelope `{ "content": [ ... ] }` (API paginada).
+  List<Map<String, dynamic>> _parseHistoricoResponse(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return decoded
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (decoded is Map) {
+      final m = Map<String, dynamic>.from(decoded);
+      final content = m['content'];
+      if (content is List) {
+        return content
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    }
+    return [];
+  }
+
+  Future<void> markAllRead({
+    required String chatId,
+    required String userId,
+  }) async {
+    final client = httpClient ?? http.Client();
+    try {
+      final res = await client.patch(
+        _u('/chat/sessoes/$chatId'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'action': 'markAllRead',
+          'userId': userId,
+        }),
+      );
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw Exception('markAllRead HTTP ${res.statusCode}: ${res.body}');
+      }
     } finally {
       if (httpClient == null) {
         client.close();
@@ -51,7 +95,7 @@ class ChatHistoryApi {
   Future<List<Map<String, dynamic>>> fetchMensagens(String chatId) async {
     final client = httpClient ?? http.Client();
     try {
-      final res = await client.get(_u('/chats/$chatId/messages'));
+      final res = await client.get(_u('/chat/sessoes/$chatId/messages'));
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw Exception(
             'messages HTTP ${res.statusCode}: ${res.body}');
@@ -81,7 +125,8 @@ class ChatHistoryApi {
     return id?.toString();
   }
 
-  /// Cria sessão em `POST /chats` (message-server-api). Retorna o `id` do chat.
+  /// Cria sessão em `POST /chat/sessoes` — uso típico **carteiro / backoffice** após LOEC e resolução de idCorreios por objeto.
+  /// O app **cidadão** não deve chamar (não inicia o chat).
   Future<String> createChat({
     required String idCorreios,
     required List<String> codigosObjeto,
@@ -101,7 +146,7 @@ class ChatHistoryApi {
         body['numeroLoec'] = numeroLoec;
       }
       final res = await client.post(
-        _u('/chats'),
+        _u('/chat/sessoes'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(body),
       );
@@ -110,11 +155,11 @@ class ChatHistoryApi {
       }
       final decoded = jsonDecode(res.body);
       if (decoded is! Map) {
-        throw Exception('Resposta POST /chats inválida');
+        throw Exception('Resposta POST /chat/sessoes inválida');
       }
       final id = decoded['id'];
       if (id == null) {
-        throw Exception('POST /chats sem campo id');
+        throw Exception('POST /chat/sessoes sem campo id');
       }
       return id.toString();
     } finally {
@@ -124,7 +169,7 @@ class ChatHistoryApi {
     }
   }
 
-  /// Histórico existente ou novo `POST /chats` se não houver sessão.
+  /// Histórico existente ou criação — **não** usar no app cidadão; manter para testes integrados / app carteiro.
   Future<String> ensureOpenChatId({
     required String idCorreios,
     required List<String> codigosObjeto,
