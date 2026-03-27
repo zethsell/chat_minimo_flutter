@@ -28,7 +28,10 @@ class ChatHistoryApi {
     try {
       final res = await client.post(
         _u('/chat/historico'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
         body: jsonEncode({
           'idCorreios': idCorreios,
           'codigosObjeto': codigosObjeto,
@@ -99,7 +102,10 @@ class ChatHistoryApi {
     try {
       final res = await client.patch(
         _u('/chat/sessoes/$chatId'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
         body: jsonEncode({
           'action': 'markAllRead',
           'userId': userId,
@@ -285,7 +291,10 @@ class ChatHistoryApi {
     try {
       final res = await client.post(
         _u('/chat/sessoes/$chatId/messages'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
         body: jsonEncode({
           'msgId': msgId,
           'sender': sender,
@@ -312,7 +321,10 @@ class ChatHistoryApi {
     try {
       final res = await client.post(
         _u('/chat/sessoes/$chatId/delivery-status'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
         body: jsonEncode({
           'msgId': msgId,
           'deliveryStatus': deliveryStatus,
