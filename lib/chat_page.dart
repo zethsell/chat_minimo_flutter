@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:chat_minimo_flutter/chat_history_api.dart';
 import 'package:chat_minimo_flutter/chat_list_notifier.dart';
+import 'package:chat_minimo_flutter/chat_realtime_service.dart';
 import 'package:chat_minimo_flutter/chat_session_cache.dart';
-import 'package:chat_minimo_flutter/web_socket_service.dart';
+import 'package:chat_minimo_flutter/chat_sse_outbound_queue.dart';
+import 'package:chat_minimo_flutter/sse_service.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -13,13 +16,10 @@ class ChatPage extends StatefulWidget {
 
   final String? apiBaseUrl;
 
-  /// Se null, usa `ws://127.0.0.1:9091` (proxyapp local; `adb reverse` se precisar).
-  final String? webSocketBaseUrl;
-
   final List<String> codigosObjeto;
 
   /// Quando vindo da lista: mesmo socket global; não dar [dispose] nele.
-  final WebSocketService? sharedSocket;
+  final ChatRealtimeService? sharedSocket;
 
   /// Lista por trás da rota — zera unread local enquanto esta conversa está em foco.
   final ChatListNotifier? listNotifier;
@@ -27,15 +27,19 @@ class ChatPage extends StatefulWidget {
   /// Obrigatório no fluxo **cidadão**: o cliente não cria sessão; só entra em chat já existente (carteiro inicia).
   final String? initialChatId;
 
-  ChatPage({
+  /// Com [sharedSocket] + SSE: chamado no [dispose] para voltar a registrar `onStreamOpen` da lista (ex.: `POST /chat/historico`).
+  final VoidCallback? reattachListSseHandler;
+
+  const ChatPage({
+    super.key,
     required this.userId,
     required this.receiverId,
     this.apiBaseUrl,
-    this.webSocketBaseUrl,
     this.codigosObjeto = const [],
     this.sharedSocket,
     this.listNotifier,
     this.initialChatId,
+    this.reattachListSseHandler,
   });
 
   @override
@@ -45,7 +49,10 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
   static const _uuid = Uuid();
 
-  late WebSocketService socket;
+  late ChatRealtimeService socket;
+  /// Com [sharedSocket]: handler da lista ([ChatListNotifier.applyChatUpdate]) antes de empilhar o merge da thread.
+  void Function(Map<String, dynamic>)? _chainedOnChatUpdate;
+
   List<Map<String, dynamic>> messages = [];
   final TextEditingController input = TextEditingController();
   final ScrollController scroll = ScrollController();
@@ -60,15 +67,22 @@ class _ChatPageState extends State<ChatPage> {
 
     if (widget.sharedSocket != null) {
       socket = widget.sharedSocket!;
+      _chainedOnChatUpdate = socket.onChatUpdate;
+      socket.onChatUpdate = _onSseChatUpdateChained;
     } else {
-      socket = WebSocketService(
+      final api = widget.apiBaseUrl;
+      socket = SseService(
         widget.userId,
-        baseUrl: widget.webSocketBaseUrl ?? 'ws://127.0.0.1:9091',
+        baseUrl: api ?? 'http://127.0.0.1:9091',
       );
+      socket.onChatUpdate = _onSseChatUpdateChained;
       socket.connect();
     }
 
     socket.onMessage = _onSocketMessage;
+    socket.onStreamOpen = () {
+      unawaited(_onSseStreamOpened());
+    };
 
     final initial = widget.initialChatId;
     if (initial != null && initial.isNotEmpty) {
@@ -83,6 +97,21 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  /// API envia novas mensagens no SSE como `chatUpdate` (metadados); a thread precisa de GET incremental (`since`).
+  void _onSseChatUpdateChained(Map<String, dynamic> map) {
+    _chainedOnChatUpdate?.call(map);
+    _maybeMergeThreadOnChatUpdate(map);
+  }
+
+  void _maybeMergeThreadOnChatUpdate(Map<String, dynamic> map) {
+    final eventChatId = map['chatId']?.toString().trim() ?? '';
+    final openId = _chatId?.trim() ?? '';
+    if (eventChatId.isEmpty || openId.isEmpty || eventChatId != openId) {
+      return;
+    }
+    unawaited(_mergeIncrementalThread());
+  }
+
   void _onSocketMessage(String msg) {
     if (!mounted) return;
     try {
@@ -90,10 +119,10 @@ class _ChatPageState extends State<ChatPage> {
       if (data is! Map) return;
       final map = Map<String, dynamic>.from(data);
 
-      final type = map['type']?.toString();
-      if (type == 'PONG') return;
+      final type = map['type']?.toString().trim().toLowerCase();
+      if (type == 'pong') return;
 
-      if (type == 'messageStatus') {
+      if (type == 'messagestatus') {
         _applyStatusUpdate(map);
         return;
       }
@@ -122,32 +151,32 @@ class _ChatPageState extends State<ChatPage> {
 
       _scrollToBottom();
     } catch (e, st) {
-      debugPrint('WS JSON inválido ou erro ao tratar: $e\n$st');
+      debugPrint('Realtime JSON inválido ou erro ao tratar: $e\n$st');
     }
   }
 
   void _applyStatusUpdate(Map<String, dynamic> data) {
     if (!mounted) return;
-    final chatId = data['chatId']?.toString();
-    final msgId = data['msgId']?.toString();
+    final chatId = ChatHistoryApi.stringId(data['chatId']);
+    final msgId = ChatHistoryApi.stringId(data['msgId']);
     if (chatId == null || msgId == null) return;
 
     final ds = data['deliveryStatus']?.toString().trim().toUpperCase() ?? '';
-    final flagR = data['recebida'] == true;
-    final flagV = data['visualizada'] == true;
+    final flagR = _truthy(data['recebida']);
+    final flagV = _truthy(data['visualizada']);
     if (ds.isEmpty && !flagR && !flagV) return;
 
     setState(() {
       for (var i = 0; i < messages.length; i++) {
         final m = messages[i];
-        final mid = m['msgId']?.toString();
-        final midAlt = m['id']?.toString();
-        if (mid != msgId && midAlt != msgId) continue;
+        final mid = ChatHistoryApi.stringId(m['msgId']);
+        final midAlt = ChatHistoryApi.stringId(m['id']);
+        if (msgId != mid && msgId != midAlt) continue;
 
-        final rowChat = m['chatId']?.toString();
+        final rowChat = ChatHistoryApi.stringId(m['chatId']);
         final inThisChat = (rowChat != null && rowChat.isNotEmpty)
             ? rowChat == chatId
-            : (_chatId == chatId);
+            : (_chatId?.trim() == chatId);
         if (!inThisChat) continue;
         final next = Map<String, dynamic>.from(m);
         if (ds == 'RECEBIDA') {
@@ -165,6 +194,16 @@ class _ChatPageState extends State<ChatPage> {
         break;
       }
     });
+  }
+
+  static bool _truthy(dynamic v) {
+    if (v == true) return true;
+    if (v is num) return v != 0;
+    if (v is String) {
+      final s = v.trim().toLowerCase();
+      return s == 'true' || s == '1';
+    }
+    return false;
   }
 
   void _maybeSendVisualizadaForIncoming(Map<String, dynamic> map) {
@@ -197,18 +236,110 @@ class _ChatPageState extends State<ChatPage> {
     required String chatId,
     required String targetUserId,
   }) {
-    socket.sendMessage({
-      'type': 'messageStatus',
-      'chatId': chatId,
-      'msgId': msgId,
-      'sender': widget.userId,
-      'timestamp': DateTime.now().millisecondsSinceEpoch,
-      'deliveryStatus': 'VISUALIZADA',
-      'targetUserId': targetUserId,
-      'receiver': targetUserId,
-      'recebida': true,
-      'visualizada': true,
-    });
+    final base = widget.apiBaseUrl;
+    if (base == null || base.isEmpty) return;
+    unawaited(_postDeliveryStatusAsync(
+      base: base,
+      chatId: chatId,
+      msgId: msgId,
+      targetUserId: targetUserId,
+    ));
+  }
+
+  Future<void> _postDeliveryStatusAsync({
+    required String base,
+    required String chatId,
+    required String msgId,
+    required String targetUserId,
+  }) async {
+    try {
+      await ChatHistoryApi(apiBaseUrl: base).postDeliveryStatus(
+        chatId: chatId,
+        msgId: msgId,
+        deliveryStatus: 'VISUALIZADA',
+        targetUserId: targetUserId,
+      );
+    } catch (e, st) {
+      debugPrint('postDeliveryStatus: $e\n$st');
+    }
+  }
+
+  Future<void> _onSseStreamOpened() async {
+    if (!mounted) return;
+    await _performCatchUp();
+    await _drainPendingOutbound();
+  }
+
+  Future<void> _performCatchUp() async {
+    final base = widget.apiBaseUrl;
+    if (base == null || base.isEmpty) return;
+    try {
+      await widget.listNotifier?.load(showSpinner: false);
+    } catch (e, st) {
+      debugPrint('catch-up lista: $e\n$st');
+    }
+    if (!mounted) return;
+    await _mergeIncrementalThread();
+  }
+
+  Future<void> _mergeIncrementalThread() async {
+    final base = widget.apiBaseUrl;
+    if (base == null || base.isEmpty || !mounted) return;
+    final cid = _chatId;
+    if (cid == null) return;
+    final since = ChatHistoryApi.maxTimestampMillis(messages);
+    final api = ChatHistoryApi(apiBaseUrl: base);
+    late final List<Map<String, dynamic>> raw;
+    try {
+      if (since != null) {
+        raw = await api.fetchMensagens(cid, since: since, size: 200);
+      } else if (messages.isEmpty) {
+        raw = await api.fetchMensagens(cid, size: 200);
+      } else {
+        return;
+      }
+      if (!mounted) return;
+      final normalized = raw
+          .map((m) => ChatHistoryApi.normalizeMessageRow(
+                Map<String, dynamic>.from(m),
+              ))
+          .toList();
+      if (normalized.isEmpty) return;
+      final merged = ChatHistoryApi.mergeCatchUp(messages, normalized);
+      setState(() {
+        messages = merged;
+      });
+    } catch (e, st) {
+      debugPrint('merge incremental mensagens: $e\n$st');
+    }
+  }
+
+  Future<void> _drainPendingOutbound() async {
+    final base = widget.apiBaseUrl;
+    if (base == null || base.isEmpty) return;
+    final api = ChatHistoryApi(apiBaseUrl: base);
+    final batch = ChatSseOutboundQueue.drain();
+    var failedFrom = -1;
+    for (var i = 0; i < batch.length; i++) {
+      final p = batch[i];
+      final ok = await api.postChatMessage(
+        chatId: p.chatId,
+        msgId: p.msgId,
+        sender: p.sender,
+        receiver: p.receiver,
+        content: p.content,
+        timestampMillis: p.timestampMillis,
+      );
+      if (!ok) {
+        failedFrom = i;
+        break;
+      }
+    }
+    if (failedFrom >= 0) {
+      for (var j = failedFrom; j < batch.length; j++) {
+        ChatSseOutboundQueue.enqueue(batch[j]);
+      }
+    }
   }
 
   Future<void> _markAllReadFireAndForget() async {
@@ -252,15 +383,11 @@ class _ChatPageState extends State<ChatPage> {
       final msgs = await api.fetchMensagens(chatId);
       if (!mounted) return;
       if (!mounted) return;
-      final loaded = msgs.map((m) {
-        final row = Map<String, dynamic>.from(m);
-        row['recebida'] = row['recebida'] == true;
-        row['visualizada'] = row['visualizada'] == true;
-        if (row['msgId'] == null && row['id'] != null) {
-          row['msgId'] = row['id'].toString();
-        }
-        return row;
-      }).toList();
+      final loaded = msgs
+          .map((m) => ChatHistoryApi.normalizeMessageRow(
+                Map<String, dynamic>.from(m),
+              ))
+          .toList();
       setState(() {
         messages = loaded;
       });
@@ -279,7 +406,7 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  void send() {
+  Future<void> send() async {
     if (input.text.trim().isEmpty) return;
 
     final chatId = _chatId;
@@ -297,25 +424,53 @@ class _ChatPageState extends State<ChatPage> {
     }
 
     final msgId = _uuid.v4();
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final text = input.text;
     final message = {
       'msgId': msgId,
       'chatId': chatId,
       'sender': widget.userId,
       'receiver': widget.receiverId,
-      'content': input.text,
-      'timestamp': DateTime.now().millisecondsSinceEpoch,
+      'content': text,
+      'timestamp': ts,
+      'timestampMillis': ts,
       'recebida': false,
       'visualizada': false,
     };
 
-    socket.sendMessage(message);
+    input.clear();
+    _scrollToBottom();
 
+    final base = widget.apiBaseUrl;
+    if (base == null || base.isEmpty) return;
     setState(() {
       messages.add(message);
     });
-
-    input.clear();
-    _scrollToBottom();
+    final ok = await ChatHistoryApi(apiBaseUrl: base).postChatMessage(
+      chatId: chatId,
+      msgId: msgId,
+      sender: widget.userId,
+      receiver: widget.receiverId,
+      content: text,
+      timestampMillis: ts,
+    );
+    if (!ok && mounted) {
+      ChatSseOutboundQueue.enqueue(
+        PendingChatTextMessage(
+          chatId: chatId,
+          msgId: msgId,
+          sender: widget.userId,
+          receiver: widget.receiverId,
+          content: text,
+          timestampMillis: ts,
+        ),
+      );
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Falha ao enviar — mensagem na fila (reenvio ao reconectar SSE).'),
+        ),
+      );
+    }
   }
 
   void _scrollToBottom() {
@@ -332,8 +487,8 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _deliveryTicks(Map<String, dynamic> msg, bool isMine) {
     if (!isMine) return SizedBox.shrink();
-    final v = msg['visualizada'] == true;
-    final r = msg['recebida'] == true;
+    final v = ChatHistoryApi.deliveryTruthy(msg['visualizada']);
+    final r = ChatHistoryApi.deliveryTruthy(msg['recebida']);
     final color = v
         ? Colors.blue.shade900
         : (r ? Colors.white.withValues(alpha: 0.85) : Colors.white54);
@@ -350,9 +505,17 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void dispose() {
     widget.listNotifier?.setActiveChatId(null);
+    if (widget.sharedSocket != null) {
+      socket.onChatUpdate = _chainedOnChatUpdate;
+    } else {
+      socket.onChatUpdate = null;
+    }
     socket.onMessage = null;
+    socket.onStreamOpen = null;
     if (widget.sharedSocket == null) {
       socket.dispose();
+    } else {
+      widget.reattachListSseHandler?.call();
     }
     super.dispose();
   }

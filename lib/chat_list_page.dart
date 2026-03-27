@@ -1,25 +1,26 @@
+import 'dart:async';
+
 import 'package:chat_minimo_flutter/chat_list_notifier.dart';
 import 'package:chat_minimo_flutter/chat_models.dart';
 import 'package:chat_minimo_flutter/chat_page.dart';
-import 'package:chat_minimo_flutter/web_socket_service.dart';
+import 'package:chat_minimo_flutter/chat_realtime_service.dart';
+import 'package:chat_minimo_flutter/sse_service.dart';
 import 'package:flutter/material.dart';
 
 class ChatListPage extends StatefulWidget {
   const ChatListPage({
     super.key,
-    /// idCorreios do usuário deste app (demo cidadão: mesmo valor no WS `?userId=` e no POST historico).
+    /// idCorreios do usuário deste app (demo cidadão: mesmo valor no SSE `?userId=` e no POST historico).
     required this.userId,
     /// Matrícula / outro lado da conversa no envio de mensagens (`receiver`); usado no cache de sessão.
     required this.receiverId,
     required this.apiBaseUrl,
-    required this.webSocketBaseUrl,
     this.codigosObjeto = const [],
   });
 
   final String userId;
   final String receiverId;
   final String apiBaseUrl;
-  final String webSocketBaseUrl;
   final List<String> codigosObjeto;
 
   @override
@@ -31,7 +32,7 @@ class _ChatListPageState extends State<ChatListPage>
   static const _tabs = ChatInboxTab.values;
   static const _tabTitles = ['Ativos', 'Histórico'];
 
-  late final WebSocketService _socket;
+  late final ChatRealtimeService _socket;
   late final ChatListNotifier _listNotifier;
   late final TabController _tabController;
 
@@ -49,15 +50,19 @@ class _ChatListPageState extends State<ChatListPage>
     );
     _listNotifier.addListener(_onListChanged);
 
-    _socket = WebSocketService(
-      widget.userId,
-      baseUrl: widget.webSocketBaseUrl,
-    );
+    _socket = SseService(widget.userId, baseUrl: widget.apiBaseUrl);
     _socket.onChatUpdate = _listNotifier.applyChatUpdate;
     _socket.onChatStatusChanged = _listNotifier.applyChatStatusChanged;
     _socket.onIncomingChatMap = _listNotifier.applyIncomingChatMessage;
+    _reattachSseListStreamOpen();
     _socket.connect();
     _listNotifier.load();
+  }
+
+  void _reattachSseListStreamOpen() {
+    _socket.onStreamOpen = () {
+      unawaited(_listNotifier.load(showSpinner: false));
+    };
   }
 
   void _onTabChanged() {
@@ -101,11 +106,11 @@ class _ChatListPageState extends State<ChatListPage>
           userId: widget.userId,
           receiverId: widget.receiverId,
           apiBaseUrl: widget.apiBaseUrl,
-          webSocketBaseUrl: widget.webSocketBaseUrl,
           codigosObjeto: widget.codigosObjeto,
           sharedSocket: _socket,
           listNotifier: _listNotifier,
           initialChatId: row.id,
+          reattachListSseHandler: _reattachSseListStreamOpen,
         ),
       ),
     );

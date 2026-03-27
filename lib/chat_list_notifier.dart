@@ -177,11 +177,15 @@ class ChatListNotifier extends ChangeNotifier {
       preview = '${preview.substring(0, 80)}...';
     }
 
-    final ts = m['timestamp'];
+    final ts = m['timestampMillis'];
+    final ts2 = m['timestamp'];
     final lm = ts is num
         ? ts.toInt()
-        : (int.tryParse(ts?.toString() ?? '') ??
-            DateTime.now().millisecondsSinceEpoch);
+        : (ts2 is num
+            ? ts2.toInt()
+            : (int.tryParse(ts?.toString() ?? '') ??
+                int.tryParse(ts2?.toString() ?? '') ??
+                DateTime.now().millisecondsSinceEpoch));
 
     final sender = m['sender']?.toString() ?? '';
     final fromPeer = sender.isNotEmpty && sender != userId;

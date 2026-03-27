@@ -87,7 +87,7 @@ class ChatSummary {
       return 0;
     }
 
-    final id = c['id']?.toString() ?? '';
+    final id = (c['id'] ?? c['chatId'])?.toString() ?? '';
     var peer = pickString('carteiroIdRoot');
     if (peer.isEmpty) peer = pickString('idCorreiosRoot');
     if (peer.isEmpty) peer = 'Chat';
