@@ -1,5 +1,5 @@
-/// Evita `POST /chats/historico` e `POST /chats` a cada abertura da [ChatPage] no mesmo processo.
-class ChatSessionCache {
+/// Cache em memória do par (contexto LOEC / objetos) → `chatId` na mesma execução.
+abstract final class ChatSessionCache {
   ChatSessionCache._();
 
   static final Map<String, String> _chatIdByKey = {};

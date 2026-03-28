@@ -1,40 +1,54 @@
 import 'dart:async';
 
-import 'package:chat_minimo_flutter/chat_history_api.dart';
-import 'package:chat_minimo_flutter/chat_models.dart';
+import 'package:chat_minimo_flutter/domain/entities/chat_inbox_tab.dart';
+import 'package:chat_minimo_flutter/domain/entities/chat_message.dart';
+import 'package:chat_minimo_flutter/domain/entities/chat_summary.dart';
+import 'package:chat_minimo_flutter/domain/events/realtime_events.dart';
+import 'package:chat_minimo_flutter/domain/repositories/chat_repository.dart';
+import 'package:chat_minimo_flutter/presentation/chat_list/chat_list_view_state.dart';
 import 'package:flutter/foundation.dart';
+import 'package:rxdart/rxdart.dart';
 
-/// Estado da lista de conversas + merge de eventos WS (ChangeNotifier).
-class ChatListNotifier extends ChangeNotifier {
-  ChatListNotifier({
+/// Orquestra lista de conversas, REST e eventos SSE (RxDart).
+class ChatListController {
+  ChatListController({
     required this.userId,
     required this.receiverId,
-    required this.apiBaseUrl,
+    required ChatRepository repository,
     required this.codigosObjeto,
-  });
+  })  : _repository = repository,
+        _state = BehaviorSubject.seeded(ChatListViewState.initial());
 
   final String userId;
   final String receiverId;
-  final String apiBaseUrl;
   final List<String> codigosObjeto;
+  final ChatRepository _repository;
+
+  final BehaviorSubject<ChatListViewState> _state;
+
+  /// Fluxo de estado para [StreamBuilder].
+  Stream<ChatListViewState> get state$ => _state.stream;
+
+  /// Último valor emitido (útil como [StreamBuilder.initialData]).
+  ChatListViewState get current => _state.value;
 
   final List<ChatSummary> _rows = [];
-
-  List<ChatSummary> get rows => List.unmodifiable(_rows);
-
-  /// Conversa aberta na [ChatPage] — não incrementar unread nem reaplicar contagem do WS para ela.
   String? _activeChatId;
-
   Timer? _canonicalHistoricoDebounce;
   bool _historicoReloadInProgress = false;
 
-  bool loading = true;
-  String? error;
+  bool _loading = true;
+  String? _error;
 
-  @override
-  void dispose() {
-    _canonicalHistoricoDebounce?.cancel();
-    super.dispose();
+  void _push() {
+    if (_state.isClosed) return;
+    _state.add(
+      ChatListViewState(
+        loading: _loading,
+        error: _error,
+        rows: List<ChatSummary>.unmodifiable(_rows),
+      ),
+    );
   }
 
   void _applyActiveChatUnreadAfterReload() {
@@ -46,15 +60,18 @@ class ChatListNotifier extends ChangeNotifier {
     }
   }
 
-  /// Após [chatUpdate] canônico da API: re-sincroniza com `POST /chat/historico` (silencioso, debounced).
   void _scheduleHistoricoResyncAfterCanonical() {
     _canonicalHistoricoDebounce?.cancel();
-    _canonicalHistoricoDebounce = Timer(const Duration(milliseconds: 450), () {
-      _canonicalHistoricoDebounce = null;
-      unawaited(load(showSpinner: false));
-    });
+    _canonicalHistoricoDebounce = Timer(
+      const Duration(milliseconds: 450),
+      () {
+        _canonicalHistoricoDebounce = null;
+        unawaited(load(showSpinner: false));
+      },
+    );
   }
 
+  /// Define a conversa em foco (afeta unread e dedupe SSE).
   void setActiveChatId(String? chatId) {
     final trimmed = chatId?.trim();
     final next = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
@@ -69,74 +86,69 @@ class ChatListNotifier extends ChangeNotifier {
       }
     }
     if (prev != next || touched) {
-      notifyListeners();
+      Future.microtask(() {
+        if (!_state.isClosed) {
+          _push();
+        }
+      });
     }
   }
 
-  /// [showSpinner]: `false` para sync em background (ex.: após `chatUpdate` canônico).
+  /// Recarrega o histórico a partir do repositório.
   Future<void> load({bool showSpinner = true}) async {
     if (codigosObjeto.isEmpty) {
-      loading = false;
-      error = 'Defina codigosObjeto para listar o histórico.';
-      notifyListeners();
+      _loading = false;
+      _error = 'Defina codigosObjeto para listar o histórico.';
+      _push();
       return;
     }
     if (_historicoReloadInProgress) return;
     _historicoReloadInProgress = true;
     if (showSpinner) {
-      loading = true;
-      error = null;
-      notifyListeners();
+      _loading = true;
+      _error = null;
+      _push();
     }
     try {
-      final api = ChatHistoryApi(apiBaseUrl: apiBaseUrl);
-      final raw = await api.fetchHistoricoChats(
+      final next = await _repository.fetchHistoricoChats(
         idCorreios: userId,
         codigosObjeto: codigosObjeto,
       );
-      final next =
-          raw.map((m) => ChatSummary.fromHistoricoMap(m, userId)).toList();
       next.sort((a, b) => b.lastMillis.compareTo(a.lastMillis));
       _rows
         ..clear()
         ..addAll(next);
       _applyActiveChatUnreadAfterReload();
-      error = null;
+      _error = null;
     } catch (e, st) {
       debugPrint('historico lista: $e\n$st');
       if (showSpinner) {
-        error = e.toString();
+        _error = e.toString();
       }
     } finally {
       _historicoReloadInProgress = false;
       if (showSpinner) {
-        loading = false;
+        _loading = false;
       }
-      notifyListeners();
+      _push();
     }
   }
 
-  void applyChatUpdate(Map<String, dynamic> ev) {
-    final chatId = ev['chatId']?.toString();
-    if (chatId == null || chatId.isEmpty) return;
+  /// Aplica evento `chatUpdate` do SSE à lista em memória.
+  void applyChatUpdate(RealtimeChatUpdate ev) {
+    final chatId = ev.chatId;
+    if (chatId.isEmpty) return;
 
-    final canonical = ev['canonical'] == true;
-    final previewRaw = previewForCitizenInbox(ev, userId);
-    final lm = lastMillisFromEvent(ev);
-    final stOpt = optionalStatusFromChatUpdateEvent(ev);
-    final unreadNew = unreadForUserFromChatUpdate(
-      ev,
-      userId,
-      canonical: canonical,
-    );
+    final previewRaw = ev.previewForCitizenInbox;
+    final lm = ev.lastMessageMillis;
+    final stOpt = ev.statusOverride;
+    final unreadNew = ev.unreadForSelf;
 
     final i = _rows.indexWhere((r) => r.id == chatId);
     final isActive = chatId == _activeChatId;
     if (i >= 0) {
       final cur = _rows[i];
-      final mergedUnread = isActive
-          ? 0
-          : (unreadNew ?? cur.unread);
+      final mergedUnread = isActive ? 0 : (unreadNew ?? cur.unread);
       _rows[i] = cur.copyWith(
         preview: previewRaw.isNotEmpty ? previewRaw : cur.preview,
         lastMillis: lm > 0 ? lm : cur.lastMillis,
@@ -146,7 +158,7 @@ class ChatListNotifier extends ChangeNotifier {
       final row = _rows.removeAt(i);
       _rows.insert(0, row);
     } else {
-      final peerRaw = ev['peer']?.toString();
+      final peerRaw = ev.peerLabel;
       _rows.insert(
         0,
         ChatSummary(
@@ -160,34 +172,24 @@ class ChatListNotifier extends ChangeNotifier {
         ),
       );
     }
-    notifyListeners();
-    if (canonical) {
+    _push();
+    if (ev.canonical) {
       _scheduleHistoricoResyncAfterCanonical();
     }
   }
 
-  /// Mensagem de conversa recebida pelo WS (payload completo), quando não há só `chatUpdate`.
-  void applyIncomingChatMessage(Map<String, dynamic> m) {
-    final chatId = m['chatId']?.toString();
-    if (chatId == null || chatId.isEmpty) return;
+  /// Atualiza lista quando chega payload completo de mensagem pelo SSE.
+  void applyIncomingChatMessage(ChatMessage m) {
+    final chatId = m.chatId;
+    if (chatId.isEmpty) return;
 
-    final content = m['content']?.toString() ?? '';
-    var preview = content;
+    var preview = m.content;
     if (preview.length > 80) {
       preview = '${preview.substring(0, 80)}...';
     }
 
-    final ts = m['timestampMillis'];
-    final ts2 = m['timestamp'];
-    final lm = ts is num
-        ? ts.toInt()
-        : (ts2 is num
-            ? ts2.toInt()
-            : (int.tryParse(ts?.toString() ?? '') ??
-                int.tryParse(ts2?.toString() ?? '') ??
-                DateTime.now().millisecondsSinceEpoch));
-
-    final sender = m['sender']?.toString() ?? '';
+    final lm = m.timestampMillis;
+    final sender = m.sender;
     final fromPeer = sender.isNotEmpty && sender != userId;
     final viewingThisChat = chatId == _activeChatId;
     final bumpUnread = fromPeer && !viewingThisChat;
@@ -217,21 +219,23 @@ class ChatListNotifier extends ChangeNotifier {
         ),
       );
     }
-    notifyListeners();
+    _push();
   }
 
-  void applyChatStatusChanged(Map<String, dynamic> ev) {
-    final chatId = ev['chatId']?.toString();
-    if (chatId == null || chatId.isEmpty) return;
-    final st = statusFromChatStatusChangedEvent(ev);
+  /// Aplica `chatStatusChanged` do SSE.
+  void applyChatStatusChanged(RealtimeChatStatusChanged ev) {
+    final chatId = ev.chatId;
+    if (chatId.isEmpty) return;
+    final st = ev.newStatus;
     if (st.isEmpty) return;
     final i = _rows.indexWhere((r) => r.id == chatId);
     if (i >= 0) {
       _rows[i] = _rows[i].copyWith(status: st);
-      notifyListeners();
+      _push();
     }
   }
 
+  /// Linhas da lista filtradas pela aba (Ativos / Histórico).
   List<ChatSummary> filtered(ChatInboxTab tab) {
     final out = _rows
         .where((r) => ChatStatusBuckets.matchesTab(r.status, tab))
@@ -240,6 +244,13 @@ class ChatListNotifier extends ChangeNotifier {
     return out;
   }
 
+  /// Contagem de conversas na aba (para o título do [TabBar]).
   int countForTab(ChatInboxTab tab) =>
       _rows.where((r) => ChatStatusBuckets.matchesTab(r.status, tab)).length;
+
+  /// Fecha o [BehaviorSubject] e cancela debounces.
+  void dispose() {
+    _canonicalHistoricoDebounce?.cancel();
+    _state.close();
+  }
 }

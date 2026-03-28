@@ -1,4 +1,4 @@
-import 'package:chat_minimo_flutter/chat_list_page.dart';
+import 'package:chat_minimo_flutter/presentation/pages/chat_list_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

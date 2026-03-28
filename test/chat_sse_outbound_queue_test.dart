@@ -1,4 +1,5 @@
-import 'package:chat_minimo_flutter/chat_sse_outbound_queue.dart';
+import 'package:chat_minimo_flutter/domain/queue/chat_sse_outbound_queue.dart';
+import 'package:chat_minimo_flutter/domain/queue/pending_chat_text_message.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
