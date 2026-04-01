@@ -1,4 +1,3 @@
-/// Mensagem na thread de chat (domínio).
 class ChatMessage {
   const ChatMessage({
     required this.msgId,

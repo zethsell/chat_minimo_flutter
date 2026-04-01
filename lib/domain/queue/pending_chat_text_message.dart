@@ -1,4 +1,3 @@
-/// Texto pendente quando o POST REST falha (reenvio após reconexão SSE).
 class PendingChatTextMessage {
   PendingChatTextMessage({
     required this.chatId,

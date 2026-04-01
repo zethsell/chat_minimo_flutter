@@ -2,17 +2,16 @@ import 'package:chat_minimo_flutter/data/datasources/chat_remote_data_source.dar
 import 'package:chat_minimo_flutter/data/mappers/historico_chat_mapper.dart';
 import 'package:chat_minimo_flutter/data/mappers/message_row_mapper.dart';
 import 'package:chat_minimo_flutter/domain/entities/chat_message.dart';
-import 'package:chat_minimo_flutter/domain/entities/chat_summary.dart';
+import 'package:chat_minimo_flutter/domain/entities/chat_detail.dart';
 import 'package:chat_minimo_flutter/domain/repositories/chat_repository.dart';
 
-/// Implementação de [ChatRepository] sobre [ChatRemoteDataSource] e mappers.
 class ChatRepositoryImpl implements ChatRepository {
   ChatRepositoryImpl(this._remote);
 
   final ChatRemoteDataSource _remote;
 
   @override
-  Future<List<ChatSummary>> fetchHistoricoChats({
+  Future<List<ChatDetail>> fetchHistoricoChats({
     required String idCorreios,
     required List<String> codigosObjeto,
   }) async {
@@ -20,7 +19,7 @@ class ChatRepositoryImpl implements ChatRepository {
       idCorreios: idCorreios,
       codigosObjeto: codigosObjeto,
     );
-    return rows.map((r) => HistoricoChatMapper.toSummary(r, idCorreios)).toList();
+    return rows.map((r) => HistoricoChatMapper.toChatDetail(r, idCorreios)).toList();
   }
 
   @override

@@ -1,13 +1,8 @@
-/// Utilitários para ler JSON já decodificado na camada `data`.
-///
-/// O alias [JsonObject] isola mapas tipados; não deve vazar para `domain` ou `presentation`.
 typedef JsonObject = Map<String, Object?>;
 
-/// Leitura tipada de valores em [JsonObject] devolvidos por `jsonDecode`.
 abstract final class JsonRead {
   JsonRead._();
 
-  /// Converte a raiz JSON num [JsonObject]; falha se não for objeto.
   static JsonObject asObject(Object? decoded) {
     if (decoded is Map) {
       return Map<String, Object?>.from(
@@ -17,7 +12,6 @@ abstract final class JsonRead {
     throw FormatException('JSON root is not an object', decoded);
   }
 
-  /// Interpreta [decoded] como lista de objetos (ignora entradas que não são mapas).
   static List<JsonObject> asObjectList(Object? decoded) {
     if (decoded is List) {
       final out = <JsonObject>[];
@@ -31,7 +25,6 @@ abstract final class JsonRead {
     return [];
   }
 
-  /// Extrai lista de `content` quando a API devolve envelope paginado.
   static List<JsonObject> listFromRootOrContent(Object? decoded) {
     if (decoded is List) {
       return asObjectList(decoded);
@@ -65,7 +58,6 @@ abstract final class JsonRead {
     return 0;
   }
 
-  /// Campo no objeto ou, em alternativa, em `detalhes[detKey]` (histórico BFF).
   static int intFromHistorico(JsonObject c, String k, [String? detKey]) {
     final v = c[k];
     if (v is num) return v.toInt();

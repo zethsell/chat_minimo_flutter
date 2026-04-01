@@ -1,6 +1,5 @@
 import 'package:chat_minimo_flutter/data/dto/json_read.dart';
 
-/// Payload SSE/API com `type` chatUpdate (ou equivalente sem tipo explícito no router).
 class ChatUpdateEventDto {
   const ChatUpdateEventDto({
     required this.raw,

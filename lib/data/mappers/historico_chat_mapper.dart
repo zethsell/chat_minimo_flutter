@@ -1,11 +1,12 @@
 import 'package:chat_minimo_flutter/data/dto/historico_chat_row_dto.dart';
 import 'package:chat_minimo_flutter/data/dto/json_read.dart';
-import 'package:chat_minimo_flutter/domain/entities/chat_summary.dart';
+import 'package:chat_minimo_flutter/domain/entities/chat_detail.dart';
+import 'package:chat_minimo_flutter/domain/services/chat_list_preview_formatter.dart';
 
 abstract final class HistoricoChatMapper {
   HistoricoChatMapper._();
 
-  static ChatSummary toSummary(HistoricoChatRowDto dto, String selfUserId) {
+  static ChatDetail toChatDetail(HistoricoChatRowDto dto, String myUserId) {
     final c = dto.raw;
     final det = JsonRead.childObject(c['detalhes']);
 
@@ -18,18 +19,34 @@ abstract final class HistoricoChatMapper {
     String? sRoot(String k) => JsonRead.string(c[k]);
 
     final chatId = sRoot('id') ?? sRoot('chatId') ?? '';
+    var status = sRoot('status') ?? '';
+    if (status.isEmpty) status = 'ABERTO';
+
+    final lastMillis = _lastMillis(c);
+
+    final lastInboundCitizen = JsonRead.string(c['lastInboundFromCitizen']) ?? '';
+    final lastSender = JsonRead.string(c['lastMessageSender']);
+    final lastRaw = JsonRead.string(c['lastMessage']) ?? '';
+    final lastMsg = ChatListPreviewFormatter.previewFromHistoricoRow(
+      lastInboundFromCitizen: lastInboundCitizen,
+      lastMessageSender: lastSender,
+      lastMessage: lastRaw,
+      myUserId: myUserId,
+    );
+
+    final unread = _unreadForUser(c['unreadCount'], myUserId);
 
     final idC = (sDet('idCorreios') ?? sRoot('idCorreios'))?.trim() ?? '';
     final cart = sDet('carteiroId')?.trim();
-    var peerId = '';
-    if (idC.isNotEmpty && idC != selfUserId) {
-      peerId = idC;
-    } else if (cart != null && cart.isNotEmpty && cart != selfUserId) {
-      peerId = cart;
+    var idCorreios = '';
+    if (idC.isNotEmpty && idC != myUserId) {
+      idCorreios = idC;
+    } else if (cart != null && cart.isNotEmpty && cart != myUserId) {
+      idCorreios = cart;
     } else if (idC.isNotEmpty) {
-      peerId = idC;
+      idCorreios = idC;
     } else if (cart != null && cart.isNotEmpty) {
-      peerId = cart;
+      idCorreios = cart;
     }
 
     var nomeCliente = (sDet('nomeCliente') ??
@@ -37,39 +54,31 @@ abstract final class HistoricoChatMapper {
             sRoot('nomeCliente'))
         ?.trim() ??
         '';
-    if (nomeCliente.isEmpty) nomeCliente = peerId;
-    if (nomeCliente.isEmpty && chatId.length >= 8) {
-      nomeCliente = chatId.substring(0, 8);
-    } else if (nomeCliente.isEmpty) {
-      nomeCliente = chatId;
+    if (nomeCliente.isEmpty) nomeCliente = idCorreios;
+    if (nomeCliente.isEmpty) {
+      nomeCliente =
+          chatId.length >= 8 ? chatId.substring(0, 8) : chatId;
     }
 
-    var preview = pickPreview(c, det, selfUserId);
-    if (preview.isEmpty) preview = ' ';
+    var nomeCarteiro = (sDet('nomeCarteiro') ?? sRoot('nomeCarteiro'))?.trim() ?? '';
+    if (nomeCarteiro.isEmpty && cart != null) nomeCarteiro = cart;
 
-    final lastMillis = _lastMillis(c);
+    final avatar = (sDet('clientAvatar') ??
+            sDet('avatarUrl') ??
+            sRoot('clientAvatar'))
+        ?.trim();
+    final clientAvatar = (avatar != null && avatar.isNotEmpty) ? avatar : null;
 
-    var unread = 0;
-    final ucRaw = c['unreadCount'];
-    if (ucRaw is Map) {
-      final uc = JsonRead.asObject(ucRaw);
-      final u = uc[selfUserId];
-      if (u is num) {
-        unread = u.toInt();
-      } else if (u != null) {
-        unread = int.tryParse(u.toString()) ?? 0;
-      }
-    } else if (ucRaw is num) {
-      unread = ucRaw.toInt();
-    }
+    final codigos = _codigosList(c, det);
 
-    var status = sRoot('status') ?? '';
-    if (status.isEmpty) status = 'ABERTO';
-
-    return ChatSummary(
-      id: chatId,
-      peerLabel: nomeCliente.isNotEmpty ? nomeCliente : (peerId.isNotEmpty ? peerId : 'Chat'),
-      preview: preview,
+    return ChatDetail(
+      chatId: chatId,
+      idCorreios: idCorreios,
+      nomeCliente: nomeCliente,
+      nomeCarteiro: nomeCarteiro,
+      clientAvatar: clientAvatar,
+      codigosObjetos: codigos,
+      lastMessage: lastMsg,
       lastMillis: lastMillis,
       unread: unread,
       status: status,
@@ -89,33 +98,29 @@ abstract final class HistoricoChatMapper {
     return JsonRead.intFromHistorico(c, 'lastMessageMillis', 'lastMessageMillis');
   }
 
-  static String pickPreview(
-    JsonObject c,
-    JsonObject? det,
-    String selfUserId,
-  ) {
-    String fromDet(String k) {
-      final d = det;
-      if (d == null) return '';
-      return JsonRead.string(d[k]) ?? '';
+  static int _unreadForUser(Object? unreadRaw, String myUserId) {
+    if (unreadRaw is! Map) return 0;
+    final uc = JsonRead.asObject(unreadRaw);
+    final u = uc[myUserId];
+    if (u is num) return u.toInt();
+    if (u != null) return int.tryParse(u.toString()) ?? 0;
+    return 0;
+  }
+
+  static List<String> _codigosList(JsonObject c, JsonObject? det) {
+    List<String> parse(Object? v) {
+      if (v is! List) return [];
+      return v
+          .map((e) => e?.toString().trim() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
     }
 
-    var preview = JsonRead.string(c['lastInboundFromCarteiro']) ?? '';
-    if (preview.isEmpty) {
-      final sender = JsonRead.string(c['lastMessageSender']);
-      final last = JsonRead.string(c['lastMessage']) ?? '';
-      if (sender != null &&
-          sender.isNotEmpty &&
-          sender != selfUserId &&
-          last.isNotEmpty) {
-        preview = last;
-      }
-    }
-    if (preview.isEmpty) {
-      preview = JsonRead.string(c['lastMessage']) ?? '';
-    }
-    if (preview.isEmpty) preview = fromDet('lastMessageBody');
-    if (preview.isEmpty) preview = fromDet('lastMessagePreview');
-    return preview;
+    final fromRootObj = parse(c['codigosObjetos']);
+    if (fromRootObj.isNotEmpty) return fromRootObj;
+    final fromRoot = parse(c['codigosObjeto']);
+    if (fromRoot.isNotEmpty) return fromRoot;
+    if (det != null) return parse(det['codigosObjeto']);
+    return [];
   }
 }

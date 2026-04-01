@@ -3,11 +3,9 @@ import 'package:chat_minimo_flutter/data/dto/chat_update_event_dto.dart';
 import 'package:chat_minimo_flutter/data/dto/message_status_event_dto.dart';
 import 'package:chat_minimo_flutter/domain/events/realtime_events.dart';
 
-/// Converte DTOs de tempo real em modelos de domínio.
 abstract final class RealtimeEventMapper {
   RealtimeEventMapper._();
 
-  /// Texto de pré-visualização na caixa do cidadão (prioriza inbound do carteiro).
   static String previewForCitizenInbox(ChatUpdateEventDto dto, String selfUserId) {
     final f = dto.lastInboundFromCarteiro;
     if (f != null && f.isNotEmpty) return f;
@@ -29,7 +27,6 @@ abstract final class RealtimeEventMapper {
     return '';
   }
 
-  /// `null` quando o evento otimista não deve substituir unread local.
   static int? unreadForSelf(
     ChatUpdateEventDto dto,
     String userId, {
@@ -45,7 +42,6 @@ abstract final class RealtimeEventMapper {
     return null;
   }
 
-  /// Só altera status na lista se o payload trouxer campo explícito.
   static String? optionalStatus(ChatUpdateEventDto dto) {
     final s = dto.chatStatus;
     if (s != null && s.isNotEmpty) return s;
@@ -54,7 +50,6 @@ abstract final class RealtimeEventMapper {
     return null;
   }
 
-  /// Transforma `chatUpdate` em evento de domínio.
   static RealtimeChatUpdate toChatUpdate(ChatUpdateEventDto dto, String selfUserId) {
     return RealtimeChatUpdate(
       chatId: dto.chatId,
@@ -67,7 +62,6 @@ abstract final class RealtimeEventMapper {
     );
   }
 
-  /// Transforma `chatStatusChanged`.
   static RealtimeChatStatusChanged toStatusChanged(ChatStatusChangedDto dto) {
     return RealtimeChatStatusChanged(
       chatId: dto.chatId,
@@ -75,7 +69,6 @@ abstract final class RealtimeEventMapper {
     );
   }
 
-  /// Transforma `messagestatus`.
   static RealtimeMessageStatus toMessageStatus(MessageStatusEventDto dto) {
     return RealtimeMessageStatus(
       chatId: dto.chatId,

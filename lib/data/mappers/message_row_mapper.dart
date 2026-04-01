@@ -3,11 +3,9 @@ import 'package:chat_minimo_flutter/data/dto/message_row_dto.dart';
 import 'package:chat_minimo_flutter/domain/entities/chat_message.dart';
 import 'package:chat_minimo_flutter/domain/services/message_merge_service.dart';
 
-/// Converte linhas de mensagens REST/SSE em [ChatMessage].
 abstract final class MessageRowMapper {
   MessageRowMapper._();
 
-  /// Normaliza tipos heterogéneos da API numa entidade estável.
   static ChatMessage toEntity(MessageRowDto dto) {
     final j = dto.raw;
     final recebida = JsonRead.boolValue(j['recebida']);
@@ -37,7 +35,6 @@ abstract final class MessageRowMapper {
     );
   }
 
-  /// Mensagem “linha de conversa” em SSE sem envelope `chatUpdate` (quando aplicável).
   static ChatMessage? tryIncomingLine(JsonObject j) {
     final chatId = JsonRead.string(j['chatId']);
     if (chatId == null || chatId.isEmpty) return null;

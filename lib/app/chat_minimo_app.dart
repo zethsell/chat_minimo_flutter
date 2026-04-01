@@ -17,7 +17,6 @@ String _defaultProxyBase() {
   return 'https://proxyapphom.correios.com.br';
 }
 
-/// Raiz Material: login local ou lista de conversas após bootstrap de [ChatAuthStore].
 class ChatMinimoApp extends StatefulWidget {
   const ChatMinimoApp({super.key});
 

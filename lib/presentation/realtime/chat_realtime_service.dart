@@ -1,7 +1,6 @@
 import 'package:chat_minimo_flutter/domain/entities/chat_message.dart';
 import 'package:chat_minimo_flutter/domain/events/realtime_events.dart';
 
-/// Transporte de eventos em tempo real (SSE).
 abstract class ChatRealtimeService {
   void Function(String rawJson)? onUnhandledMessage;
 

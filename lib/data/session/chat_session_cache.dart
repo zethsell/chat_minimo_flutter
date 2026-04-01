@@ -1,4 +1,3 @@
-/// Cache em memória do par (contexto LOEC / objetos) → `chatId` na mesma execução.
 abstract final class ChatSessionCache {
   ChatSessionCache._();
 

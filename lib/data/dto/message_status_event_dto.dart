@@ -1,6 +1,5 @@
 import 'package:chat_minimo_flutter/data/dto/json_read.dart';
 
-/// Payload SSE `messagestatus`.
 class MessageStatusEventDto {
   const MessageStatusEventDto({
     this.chatId,

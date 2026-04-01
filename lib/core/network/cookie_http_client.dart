@@ -1,6 +1,5 @@
 import 'package:http/http.dart' as http;
 
-/// [http.Client] que acrescenta o cabeçalho `Cookie` a todos os pedidos.
 class CookieHttpClient extends http.BaseClient {
   CookieHttpClient(this._inner, {required this.cookieHeader});
 

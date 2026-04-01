@@ -14,7 +14,6 @@ import 'package:chat_minimo_flutter/presentation/realtime/sse_service.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
-/// Ecrã de uma conversa: histórico REST, envio e eventos SSE tipados.
 class ChatPage extends StatefulWidget {
   const ChatPage({
     super.key,

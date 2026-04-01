@@ -1,10 +1,8 @@
 import 'package:chat_minimo_flutter/domain/entities/chat_message.dart';
 
-/// Normalização e fusão de mensagens vindas da API (catch-up incremental).
 abstract final class MessageMergeService {
   MessageMergeService._();
 
-  /// Converte valores heterogéneos da API em texto de id estável.
   static String? stringId(Object? v) {
     if (v == null) return null;
     if (v is String) {
@@ -21,7 +19,6 @@ abstract final class MessageMergeService {
     return s.isEmpty ? null : s;
   }
 
-  /// Maior [ChatMessage.timestampMillis] da lista, ou `null` se vazio / inválido.
   static int? maxTimestampMillis(List<ChatMessage> rows) {
     int? max;
     for (final row in rows) {
@@ -31,7 +28,6 @@ abstract final class MessageMergeService {
     return max;
   }
 
-  /// Une [existing] com [incoming] já normalizadas: dedupe lógico, flags OR, ordenação por tempo.
   static List<ChatMessage> mergeCatchUp(
     List<ChatMessage> existing,
     List<ChatMessage> incomingNormalized,

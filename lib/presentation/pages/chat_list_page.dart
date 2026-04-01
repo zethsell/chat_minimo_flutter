@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:chat_minimo_flutter/data/datasources/chat_remote_data_source.dart';
 import 'package:chat_minimo_flutter/data/repositories/chat_repository_impl.dart';
 import 'package:chat_minimo_flutter/domain/entities/chat_inbox_tab.dart';
-import 'package:chat_minimo_flutter/domain/entities/chat_summary.dart';
+import 'package:chat_minimo_flutter/domain/entities/chat_detail.dart';
 import 'package:chat_minimo_flutter/presentation/chat_list/chat_list_controller.dart';
 import 'package:chat_minimo_flutter/presentation/chat_list/chat_list_view_state.dart';
 import 'package:chat_minimo_flutter/presentation/pages/chat_page.dart';
@@ -11,7 +11,6 @@ import 'package:chat_minimo_flutter/presentation/realtime/sse_service.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-/// Lista de conversas com SSE e [ChatListController] (RxDart).
 class ChatListPage extends StatefulWidget {
   const ChatListPage({
     super.key,
@@ -112,7 +111,7 @@ class _ChatListPageState extends State<ChatListPage>
     return '${dt.day}/${dt.month}';
   }
 
-  void _openChat(ChatSummary row) {
+  void _openChat(ChatDetail row) {
     final repo = ChatRepositoryImpl(
       ChatRemoteDataSource(
         apiBaseUrl: widget.apiBaseUrl,
@@ -130,7 +129,7 @@ class _ChatListPageState extends State<ChatListPage>
           sessionCookie: widget.sessionCookie,
           sharedSocket: _sse,
           listController: _listController,
-          initialChatId: row.id,
+          initialChatId: row.chatId,
           reattachListSseHandler: _reattachSseListStreamOpen,
         ),
       ),
@@ -200,14 +199,18 @@ class _ChatListPageState extends State<ChatListPage>
                                   const Divider(height: 1),
                               itemBuilder: (context, i) {
                                 final row = filtered[i];
-                                final initial = row.peerLabel.isNotEmpty
-                                    ? row.peerLabel[0].toUpperCase()
+                                final title = chatListDisplayTitle(row);
+                                final initial = title.isNotEmpty
+                                    ? title[0].toUpperCase()
                                     : '?';
                                 final boldUnread = row.unread > 0;
+                                final subtitleText = row.lastMessage.isEmpty
+                                    ? 'Sem mensagens'
+                                    : row.lastMessage;
                                 return ListTile(
                                   leading: CircleAvatar(child: Text(initial)),
                                   title: Text(
-                                    row.peerLabel,
+                                    title,
                                     style: TextStyle(
                                       fontWeight: boldUnread
                                           ? FontWeight.w600
@@ -215,7 +218,7 @@ class _ChatListPageState extends State<ChatListPage>
                                     ),
                                   ),
                                   subtitle: Text(
-                                    row.preview,
+                                    subtitleText,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

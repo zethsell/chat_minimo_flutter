@@ -5,7 +5,6 @@ import 'package:chat_minimo_flutter/data/dto/json_read.dart';
 import 'package:chat_minimo_flutter/data/dto/message_row_dto.dart';
 import 'package:http/http.dart' as http;
 
-/// Cliente HTTP bruto contra o proxyapp (`/chat/...`). Devolve apenas DTOs.
 class ChatRemoteDataSource {
   ChatRemoteDataSource({
     required this.apiBaseUrl,
@@ -22,7 +21,6 @@ class ChatRemoteDataSource {
     return Uri.parse('$base$path');
   }
 
-  /// `POST /chat/historico`
   Future<List<HistoricoChatRowDto>> fetchHistoricoChats({
     required String idCorreios,
     required List<String> codigosObjeto,
@@ -54,7 +52,6 @@ class ChatRemoteDataSource {
     }
   }
 
-  /// `PATCH /chat/sessoes/:id` com `markAllRead`.
   Future<void> markAllRead({
     required String chatId,
     required String userId,
@@ -82,7 +79,6 @@ class ChatRemoteDataSource {
     }
   }
 
-  /// `GET /chat/sessoes/:id/messages`
   Future<List<MessageRowDto>> fetchMessages(
     String chatId, {
     int? since,
@@ -115,7 +111,6 @@ class ChatRemoteDataSource {
     }
   }
 
-  /// `POST /chat/sessoes/:id/messages`
   Future<bool> postChatMessage({
     required String chatId,
     required String msgId,
@@ -148,7 +143,6 @@ class ChatRemoteDataSource {
     }
   }
 
-  /// `POST /chat/sessoes/:id/delivery-status`
   Future<void> postDeliveryStatus({
     required String chatId,
     required String msgId,

@@ -1,4 +1,3 @@
-/// Evento SSE `chatUpdate` já interpretado para a UI e para a lista.
 class RealtimeChatUpdate {
   const RealtimeChatUpdate({
     required this.chatId,
@@ -19,7 +18,6 @@ class RealtimeChatUpdate {
   final String? peerLabel;
 }
 
-/// Evento SSE `chatStatusChanged`.
 class RealtimeChatStatusChanged {
   const RealtimeChatStatusChanged({
     required this.chatId,
@@ -30,7 +28,6 @@ class RealtimeChatStatusChanged {
   final String newStatus;
 }
 
-/// Evento SSE `messagestatus` (entrega / visualização).
 class RealtimeMessageStatus {
   const RealtimeMessageStatus({
     this.chatId,

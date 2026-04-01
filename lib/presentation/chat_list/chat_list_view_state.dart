@@ -1,6 +1,5 @@
-import 'package:chat_minimo_flutter/domain/entities/chat_summary.dart';
+import 'package:chat_minimo_flutter/domain/entities/chat_detail.dart';
 
-/// Estado imutável exposto à UI da lista de conversas.
 class ChatListViewState {
   const ChatListViewState({
     required this.loading,
@@ -10,16 +9,15 @@ class ChatListViewState {
 
   final bool loading;
   final String? error;
-  final List<ChatSummary> rows;
+  final List<ChatDetail> rows;
 
-  /// Estado inicial antes do primeiro carregamento.
   factory ChatListViewState.initial() =>
       const ChatListViewState(loading: true, rows: []);
 
   ChatListViewState copyWith({
     bool? loading,
     String? error,
-    List<ChatSummary>? rows,
+    List<ChatDetail>? rows,
   }) {
     return ChatListViewState(
       loading: loading ?? this.loading,

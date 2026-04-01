@@ -8,7 +8,6 @@ import 'package:chat_minimo_flutter/presentation/realtime/chat_realtime_service.
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
-/// Cliente SSE `GET /sse/stream?userId=` com reconexão, backoff e renovação periódica.
 class SseService extends ChatRealtimeService {
   SseService(
     this.userId, {

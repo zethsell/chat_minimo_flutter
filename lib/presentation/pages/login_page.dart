@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// Valor de cookie sintético quando não há fluxo real com o proxyapp.
 const String kFakeProxySessionCookie = 'CHAT_MINIMO_FAKE=1; Path=/';
 
-/// Formulário de entrada: grava utilizador e URL localmente (sem POST remoto de login).
 class LoginPage extends StatefulWidget {
   const LoginPage({
     super.key,

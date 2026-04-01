@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Credenciais persistidas após login local (cookie + utilizador + URL base).
 class ChatAuthSnapshot {
   const ChatAuthSnapshot({
     required this.cookieHeader,
@@ -15,7 +14,6 @@ class ChatAuthSnapshot {
   final String? baseUrl;
 }
 
-/// Lê e grava [ChatAuthSnapshot] em [SharedPreferences].
 abstract final class ChatAuthStore {
   ChatAuthStore._();
 
@@ -32,7 +30,6 @@ abstract final class ChatAuthStore {
     }
   }
 
-  /// Devolve a sessão guardada ou `null` se não existir.
   static Future<ChatAuthSnapshot?> load() async {
     final p = await _prefs();
     if (p == null) return null;
@@ -47,7 +44,6 @@ abstract final class ChatAuthStore {
     );
   }
 
-  /// Persiste cookie, utilizador e URL da API.
   static Future<void> save({
     required String cookieHeader,
     required String usuario,
@@ -60,7 +56,6 @@ abstract final class ChatAuthStore {
     await p.setString(_kBaseUrl, apiBaseUrl.trim());
   }
 
-  /// Remove todos os campos de sessão.
   static Future<void> clear() async {
     final p = await _prefs();
     if (p == null) return;

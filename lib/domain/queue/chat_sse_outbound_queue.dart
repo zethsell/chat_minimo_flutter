@@ -1,6 +1,5 @@
 import 'package:chat_minimo_flutter/domain/queue/pending_chat_text_message.dart';
 
-/// Fila processada em [onStreamOpen] do SSE.
 abstract final class ChatSseOutboundQueue {
   ChatSseOutboundQueue._();
 

@@ -1,15 +1,14 @@
 import 'dart:async';
 
+import 'package:chat_minimo_flutter/domain/entities/chat_detail.dart';
 import 'package:chat_minimo_flutter/domain/entities/chat_inbox_tab.dart';
 import 'package:chat_minimo_flutter/domain/entities/chat_message.dart';
-import 'package:chat_minimo_flutter/domain/entities/chat_summary.dart';
 import 'package:chat_minimo_flutter/domain/events/realtime_events.dart';
 import 'package:chat_minimo_flutter/domain/repositories/chat_repository.dart';
 import 'package:chat_minimo_flutter/presentation/chat_list/chat_list_view_state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:rxdart/rxdart.dart';
 
-/// Orquestra lista de conversas, REST e eventos SSE (RxDart).
 class ChatListController {
   ChatListController({
     required this.userId,
@@ -26,13 +25,11 @@ class ChatListController {
 
   final BehaviorSubject<ChatListViewState> _state;
 
-  /// Fluxo de estado para [StreamBuilder].
   Stream<ChatListViewState> get state$ => _state.stream;
 
-  /// Último valor emitido (útil como [StreamBuilder.initialData]).
   ChatListViewState get current => _state.value;
 
-  final List<ChatSummary> _rows = [];
+  final List<ChatDetail> _rows = [];
   String? _activeChatId;
   Timer? _canonicalHistoricoDebounce;
   bool _historicoReloadInProgress = false;
@@ -46,7 +43,7 @@ class ChatListController {
       ChatListViewState(
         loading: _loading,
         error: _error,
-        rows: List<ChatSummary>.unmodifiable(_rows),
+        rows: List<ChatDetail>.unmodifiable(_rows),
       ),
     );
   }
@@ -54,7 +51,7 @@ class ChatListController {
   void _applyActiveChatUnreadAfterReload() {
     final id = _activeChatId;
     if (id == null) return;
-    final i = _rows.indexWhere((r) => r.id == id);
+    final i = _rows.indexWhere((r) => r.chatId == id);
     if (i >= 0 && _rows[i].unread != 0) {
       _rows[i] = _rows[i].copyWith(unread: 0);
     }
@@ -71,7 +68,6 @@ class ChatListController {
     );
   }
 
-  /// Define a conversa em foco (afeta unread e dedupe SSE).
   void setActiveChatId(String? chatId) {
     final trimmed = chatId?.trim();
     final next = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
@@ -79,7 +75,7 @@ class ChatListController {
     _activeChatId = next;
     var touched = false;
     if (next != null) {
-      final i = _rows.indexWhere((r) => r.id == next);
+      final i = _rows.indexWhere((r) => r.chatId == next);
       if (i >= 0 && _rows[i].unread != 0) {
         _rows[i] = _rows[i].copyWith(unread: 0);
         touched = true;
@@ -94,7 +90,6 @@ class ChatListController {
     }
   }
 
-  /// Recarrega o histórico a partir do repositório.
   Future<void> load({bool showSpinner = true}) async {
     if (codigosObjeto.isEmpty) {
       _loading = false;
@@ -134,7 +129,6 @@ class ChatListController {
     }
   }
 
-  /// Aplica evento `chatUpdate` do SSE à lista em memória.
   void applyChatUpdate(RealtimeChatUpdate ev) {
     final chatId = ev.chatId;
     if (chatId.isEmpty) return;
@@ -144,28 +138,36 @@ class ChatListController {
     final stOpt = ev.statusOverride;
     final unreadNew = ev.unreadForSelf;
 
-    final i = _rows.indexWhere((r) => r.id == chatId);
+    final i = _rows.indexWhere((r) => r.chatId == chatId);
     final isActive = chatId == _activeChatId;
     if (i >= 0) {
       final cur = _rows[i];
       final mergedUnread = isActive ? 0 : (unreadNew ?? cur.unread);
+      final peerRaw = ev.peerLabel;
       _rows[i] = cur.copyWith(
-        preview: previewRaw.isNotEmpty ? previewRaw : cur.preview,
+        lastMessage: previewRaw.isNotEmpty ? previewRaw : cur.lastMessage,
         lastMillis: lm > 0 ? lm : cur.lastMillis,
         unread: mergedUnread,
         status: stOpt ?? cur.status,
+        nomeCliente: (peerRaw != null && peerRaw.isNotEmpty)
+            ? peerRaw
+            : cur.nomeCliente,
       );
       final row = _rows.removeAt(i);
       _rows.insert(0, row);
     } else {
       final peerRaw = ev.peerLabel;
+      final nome = (peerRaw != null && peerRaw.isNotEmpty) ? peerRaw : receiverId;
       _rows.insert(
         0,
-        ChatSummary(
-          id: chatId,
-          peerLabel:
-              (peerRaw != null && peerRaw.isNotEmpty) ? peerRaw : receiverId,
-          preview: previewRaw.isEmpty ? ' ' : previewRaw,
+        ChatDetail(
+          chatId: chatId,
+          idCorreios: receiverId,
+          nomeCliente: nome,
+          nomeCarteiro: '',
+          clientAvatar: null,
+          codigosObjetos: const [],
+          lastMessage: previewRaw.isEmpty ? ' ' : previewRaw,
           lastMillis: lm,
           unread: isActive ? 0 : (unreadNew ?? 0),
           status: stOpt ?? 'ABERTO',
@@ -178,14 +180,13 @@ class ChatListController {
     }
   }
 
-  /// Atualiza lista quando chega payload completo de mensagem pelo SSE.
   void applyIncomingChatMessage(ChatMessage m) {
     final chatId = m.chatId;
     if (chatId.isEmpty) return;
 
-    var preview = m.content;
-    if (preview.length > 80) {
-      preview = '${preview.substring(0, 80)}...';
+    var lastMessage = m.content;
+    if (lastMessage.length > 80) {
+      lastMessage = '${lastMessage.substring(0, 80)}...';
     }
 
     final lm = m.timestampMillis;
@@ -194,11 +195,11 @@ class ChatListController {
     final viewingThisChat = chatId == _activeChatId;
     final bumpUnread = fromPeer && !viewingThisChat;
 
-    final i = _rows.indexWhere((r) => r.id == chatId);
+    final i = _rows.indexWhere((r) => r.chatId == chatId);
     if (i >= 0) {
       final cur = _rows[i];
       _rows[i] = cur.copyWith(
-        preview: preview.isNotEmpty ? preview : cur.preview,
+        lastMessage: lastMessage.isNotEmpty ? lastMessage : cur.lastMessage,
         lastMillis: lm > 0 ? lm : cur.lastMillis,
         unread: viewingThisChat
             ? 0
@@ -209,10 +210,14 @@ class ChatListController {
     } else {
       _rows.insert(
         0,
-        ChatSummary(
-          id: chatId,
-          peerLabel: receiverId,
-          preview: preview.isEmpty ? ' ' : preview,
+        ChatDetail(
+          chatId: chatId,
+          idCorreios: receiverId,
+          nomeCliente: receiverId,
+          nomeCarteiro: '',
+          clientAvatar: null,
+          codigosObjetos: const [],
+          lastMessage: lastMessage.isEmpty ? ' ' : lastMessage,
           lastMillis: lm,
           unread: bumpUnread ? 1 : 0,
           status: 'ABERTO',
@@ -222,21 +227,19 @@ class ChatListController {
     _push();
   }
 
-  /// Aplica `chatStatusChanged` do SSE.
   void applyChatStatusChanged(RealtimeChatStatusChanged ev) {
     final chatId = ev.chatId;
     if (chatId.isEmpty) return;
     final st = ev.newStatus;
     if (st.isEmpty) return;
-    final i = _rows.indexWhere((r) => r.id == chatId);
+    final i = _rows.indexWhere((r) => r.chatId == chatId);
     if (i >= 0) {
       _rows[i] = _rows[i].copyWith(status: st);
       _push();
     }
   }
 
-  /// Linhas da lista filtradas pela aba (Ativos / Histórico).
-  List<ChatSummary> filtered(ChatInboxTab tab) {
+  List<ChatDetail> filtered(ChatInboxTab tab) {
     final out = _rows
         .where((r) => ChatStatusBuckets.matchesTab(r.status, tab))
         .toList();
@@ -244,11 +247,9 @@ class ChatListController {
     return out;
   }
 
-  /// Contagem de conversas na aba (para o título do [TabBar]).
   int countForTab(ChatInboxTab tab) =>
       _rows.where((r) => ChatStatusBuckets.matchesTab(r.status, tab)).length;
 
-  /// Fecha o [BehaviorSubject] e cancela debounces.
   void dispose() {
     _canonicalHistoricoDebounce?.cancel();
     _state.close();
