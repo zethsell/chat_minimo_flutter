@@ -2,64 +2,52 @@ import 'package:chat_minimo_flutter/data/dto/historico_chat_row_dto.dart';
 import 'package:chat_minimo_flutter/data/dto/json_read.dart';
 import 'package:chat_minimo_flutter/domain/entities/chat_summary.dart';
 
-/// Converte linhas de histórico em entidades de lista.
 abstract final class HistoricoChatMapper {
   HistoricoChatMapper._();
 
-  /// Monta [ChatSummary] a partir da linha do `POST /chat/historico` e do utilizador autenticado.
   static ChatSummary toSummary(HistoricoChatRowDto dto, String selfUserId) {
     final c = dto.raw;
+    final det = JsonRead.childObject(c['detalhes']);
 
-    String pickString(String k, [String? detKey]) {
-      final v = JsonRead.string(c[k]);
-      if (v != null && v.isNotEmpty) return v;
-      final det = JsonRead.childObject(c['detalhes']);
-      if (det != null && detKey != null) {
-        final d = JsonRead.string(det[detKey]);
-        if (d != null) return d;
-      }
-      return '';
+    String? sDet(String k) {
+      final d = det;
+      if (d == null) return null;
+      return JsonRead.string(d[k]);
     }
 
-    final id =
-        JsonRead.string(c['id']) ?? JsonRead.string(c['chatId']) ?? '';
-    var peer = pickString('carteiroIdRoot');
-    if (peer.isEmpty) peer = pickString('idCorreiosRoot');
-    if (peer.isEmpty) peer = 'Chat';
+    String? sRoot(String k) => JsonRead.string(c[k]);
 
-    final parts = c['participants'];
-    if (parts is List) {
-      for (final p in parts) {
-        final s = p?.toString() ?? '';
-        if (s.isNotEmpty && s != selfUserId) {
-          peer = s;
-          break;
-        }
-      }
+    final chatId = sRoot('id') ?? sRoot('chatId') ?? '';
+
+    final idC = (sDet('idCorreios') ?? sRoot('idCorreios'))?.trim() ?? '';
+    final cart = sDet('carteiroId')?.trim();
+    var peerId = '';
+    if (idC.isNotEmpty && idC != selfUserId) {
+      peerId = idC;
+    } else if (cart != null && cart.isNotEmpty && cart != selfUserId) {
+      peerId = cart;
+    } else if (idC.isNotEmpty) {
+      peerId = idC;
+    } else if (cart != null && cart.isNotEmpty) {
+      peerId = cart;
     }
 
-    var preview = pickString('lastInboundFromCarteiro');
-    if (preview.isEmpty) {
-      final sender = JsonRead.string(c['lastMessageSender']);
-      final last = pickString('lastMessage');
-      if (sender != null &&
-          sender.isNotEmpty &&
-          sender != selfUserId &&
-          last.isNotEmpty) {
-        preview = last;
-      }
+    var nomeCliente = (sDet('nomeCliente') ??
+            sDet('nomeCidadao') ??
+            sRoot('nomeCliente'))
+        ?.trim() ??
+        '';
+    if (nomeCliente.isEmpty) nomeCliente = peerId;
+    if (nomeCliente.isEmpty && chatId.length >= 8) {
+      nomeCliente = chatId.substring(0, 8);
+    } else if (nomeCliente.isEmpty) {
+      nomeCliente = chatId;
     }
-    if (preview.isEmpty) preview = pickString('lastMessage');
-    if (preview.isEmpty) {
-      preview = pickString('lastMessageBody', 'lastMessageBody');
-    }
-    if (preview.isEmpty) {
-      preview = pickString('lastMessagePreview', 'lastMessagePreview');
-    }
+
+    var preview = pickPreview(c, det, selfUserId);
     if (preview.isEmpty) preview = ' ';
 
-    final lastMillis =
-        JsonRead.intFromHistorico(c, 'lastMessageMillis', 'lastMessageMillis');
+    final lastMillis = _lastMillis(c);
 
     var unread = 0;
     final ucRaw = c['unreadCount'];
@@ -75,16 +63,59 @@ abstract final class HistoricoChatMapper {
       unread = ucRaw.toInt();
     }
 
-    var status = pickString('status');
+    var status = sRoot('status') ?? '';
     if (status.isEmpty) status = 'ABERTO';
 
     return ChatSummary(
-      id: id,
-      peerLabel: peer,
+      id: chatId,
+      peerLabel: nomeCliente.isNotEmpty ? nomeCliente : (peerId.isNotEmpty ? peerId : 'Chat'),
       preview: preview,
       lastMillis: lastMillis,
       unread: unread,
       status: status,
     );
+  }
+
+  static int _lastMillis(JsonObject c) {
+    final a = c['lastMessageMillis'];
+    if (a is num) return a.toInt();
+    if (a != null) {
+      final p = int.tryParse(a.toString());
+      if (p != null) return p;
+    }
+    final b = c['lastMillis'];
+    if (b is num) return b.toInt();
+    if (b != null) return int.tryParse(b.toString()) ?? 0;
+    return JsonRead.intFromHistorico(c, 'lastMessageMillis', 'lastMessageMillis');
+  }
+
+  static String pickPreview(
+    JsonObject c,
+    JsonObject? det,
+    String selfUserId,
+  ) {
+    String fromDet(String k) {
+      final d = det;
+      if (d == null) return '';
+      return JsonRead.string(d[k]) ?? '';
+    }
+
+    var preview = JsonRead.string(c['lastInboundFromCarteiro']) ?? '';
+    if (preview.isEmpty) {
+      final sender = JsonRead.string(c['lastMessageSender']);
+      final last = JsonRead.string(c['lastMessage']) ?? '';
+      if (sender != null &&
+          sender.isNotEmpty &&
+          sender != selfUserId &&
+          last.isNotEmpty) {
+        preview = last;
+      }
+    }
+    if (preview.isEmpty) {
+      preview = JsonRead.string(c['lastMessage']) ?? '';
+    }
+    if (preview.isEmpty) preview = fromDet('lastMessageBody');
+    if (preview.isEmpty) preview = fromDet('lastMessagePreview');
+    return preview;
   }
 }

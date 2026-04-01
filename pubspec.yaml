@@ -1,7 +1,7 @@
 name: chat_minimo_flutter
 description: Piloto Flutter (cidadão) — proxyapp, REST/SSE, clean architecture.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.2+3
 
 environment:
   sdk: ^3.9.2
